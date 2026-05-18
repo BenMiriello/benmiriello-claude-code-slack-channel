@@ -27,7 +27,12 @@ The Slack channel uses `~/.claude/channels/slack/access.json` to control who can
   },
   "ackReaction": "eyes",
   "textChunkLimit": 4000,
-  "chunkMode": "newline"
+  "chunkMode": "newline",
+  "autoAddOnInvite": false,
+  "defaultChannelPolicy": {
+    "requireMention": true,
+    "allowFrom": ["U12345678"]
+  }
 }
 ```
 
@@ -142,6 +147,22 @@ Maximum characters per outbound message. Default: 4000 (Slack's limit).
 
 ### `chunkMode`
 How to split long messages: `"newline"` (paragraph-aware, default) or `"length"` (fixed character count).
+
+### `autoAddOnInvite`
+Opt-in (default `false`). When `true`, the server appends a channel to `channels` whenever the bot itself joins it — typically via `/invite @bot` in Slack. With this enabled, operators can onboard new channels from inside Slack instead of running `/slack-channel:access channel ...` from a terminal for each one.
+
+The handler subscribes to the Slack `member_joined_channel` event and filters strictly on `event.user === botUserId`: a different user joining a channel the bot is already in does not mutate config. Channels already present in `channels` are left untouched (no-op).
+
+Each auto-add emits an `access.channel.auto_add` event to the audit journal (when journaling is enabled) carrying the channel ID and the applied `ChannelPolicy` in `input`. `actor` is `'system'` because this is a server-driven config write, not a human operator action.
+
+> **Security note:** auto-add widens the trust boundary by one step — anyone who can invite the bot to a channel can now make it operate there. In a single-operator workspace this is harmless; in a multi-member workspace consider whether the convenience is worth allowing other members to extend the bot's reach. The default is `false` precisely so this is an explicit operator decision.
+
+Required Slack app subscriptions: `member_joined_channel` event, plus `channels:read` and/or `groups:read` bot scopes (you likely have both already — they're required for `users.conversations`).
+
+### `defaultChannelPolicy`
+Policy template applied to channels added by `autoAddOnInvite`. Shape matches `ChannelPolicy` (see `channels` above). When absent, the handler synthesises `{ requireMention: true, allowFrom: [...allowFrom] }` — the channel echoes the top-level DM allowlist, so only operators allowed to DM the bot can address it in the new channel, and only via `@mention`. Set this explicitly if you want a different default (e.g. `requireMention: false` to read every message in a private operator-only channel).
+
+Ignored when `autoAddOnInvite` is `false` or absent.
 
 ## Security
 

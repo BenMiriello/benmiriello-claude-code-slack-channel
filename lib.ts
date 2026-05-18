@@ -91,6 +91,21 @@ export interface Access {
    *  tools listed in `requireAuthoredPolicy`). Shape is documented in
    *  ACCESS.md §Policy rules. */
   policy?: readonly unknown[]
+  /** Opt-in: when true, the server's `member_joined_channel` handler
+   *  appends `event.channel` to `channels` whenever the bot itself
+   *  joins a channel (typically via `/invite @bot` in Slack). Absent
+   *  or `false` preserves the legacy CLI-only workflow where every
+   *  channel must be added via `/slack-channel:access`. Default-safe.
+   *  See ACCESS.md §autoAddOnInvite. */
+  autoAddOnInvite?: boolean
+  /** Policy template applied when a channel is added via
+   *  `autoAddOnInvite`. When absent, the handler synthesises
+   *  `{ requireMention: true, allowFrom: [...allowFrom] }` so the
+   *  channel echoes the DM allowlist: only operators who can DM the
+   *  bot can address it in the new channel, and only via @mention.
+   *  Operators who want a different default (e.g. read every message
+   *  in a private operator-only channel) set this explicitly. */
+  defaultChannelPolicy?: ChannelPolicy
 }
 
 export type GateAction = 'deliver' | 'drop' | 'pair'
@@ -648,6 +663,44 @@ export function defaultAccess(): Access {
     channels: {},
     pending: {},
   }
+}
+
+/** Decide whether a `member_joined_channel` event should append a new
+ *  entry to `access.channels`. Pure predicate over (event, access,
+ *  botUserId) — extracted so the policy logic can be unit-tested
+ *  without booting the Socket Mode client. The server.ts handler
+ *  takes the returned decision (if any) and performs the file write
+ *  + journal append; this function does not mutate anything.
+ *
+ *  Returns `null` (no-op) in any of these cases:
+ *  - `botUserId` is empty (bot identity not yet resolved)
+ *  - `event.user` or `event.channel` are missing
+ *  - `event.user !== botUserId` — a different user joined a channel
+ *    the bot is already in; not our concern
+ *  - `access.autoAddOnInvite !== true` — the operator has not opted in
+ *  - `access.channels[event.channel]` already exists — already allowed,
+ *    do not clobber existing policy
+ *
+ *  Returns `{ channel, policy }` otherwise. `policy` is the operator's
+ *  `defaultChannelPolicy` when set, falling back to
+ *  `{ requireMention: true, allowFrom: [...access.allowFrom] }` — a
+ *  conservative default that echoes the DM allowlist into the new
+ *  channel. */
+export function maybeAutoAddChannel(
+  event: { user?: string; channel?: string } | undefined,
+  access: Access,
+  botUserId: string,
+): { channel: string; policy: ChannelPolicy } | null {
+  if (!botUserId) return null
+  if (!event?.user || !event.channel) return null
+  if (event.user !== botUserId) return null
+  if (access.autoAddOnInvite !== true) return null
+  if (access.channels[event.channel]) return null
+  const policy: ChannelPolicy = access.defaultChannelPolicy ?? {
+    requireMention: true,
+    allowFrom: [...access.allowFrom],
+  }
+  return { channel: event.channel, policy }
 }
 
 /** Prune expired pending pairings and return what was removed.
