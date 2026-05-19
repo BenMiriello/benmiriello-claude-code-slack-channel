@@ -13,7 +13,7 @@
  *     v:        1,                          // schema version; chain refuses mixed versions
  *     ts:       '2026-04-19T12:34:56.789Z', // ISO-8601 UTC with ms precision
  *     seq:      42,                         // monotonic per chain
- *     kind:     'gate.inbound.drop',        // discriminated union of 22 event kinds
+ *     kind:     'gate.inbound.drop',        // discriminated union of 23 event kinds
  *     toolName?: 'reply',
  *     input?:   { chat_id: 'C01', text: '...' },     // post-redaction
  *     outcome?: 'allow' | 'deny' | 'require' | 'drop' | 'n/a',
@@ -77,6 +77,13 @@ export const EventKind = z.enum([
   'system.boot',
   'system.shutdown',
   'system.reload',
+  // Access-config mutations (Epic auto-add). Emitted when the server
+  // appends a channel to `access.channels` in response to a Slack
+  // `member_joined_channel` event for the bot itself. Carries the
+  // channel ID and the applied ChannelPolicy in `input`; `actor` is
+  // always `'system'` because this is a server-driven config write,
+  // not a human operator action. See ACCESS.md §autoAddOnInvite.
+  'access.channel.auto_add',
   // Bot-manifest protocol (Epic 31-A). Emitted on every read_peer_manifests
   // call so manifest activity is forensically visible even when cached;
   // see 000-docs/bot-manifest-protocol.md §163-166.
@@ -88,7 +95,7 @@ export const EventKind = z.enum([
   'manifest.publish',
 ])
 
-/** TypeScript string union of the 22 event kinds. */
+/** TypeScript string union of the 23 event kinds. */
 export type EventKind = z.infer<typeof EventKind>
 
 // ---------------------------------------------------------------------------

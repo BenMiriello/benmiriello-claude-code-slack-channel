@@ -42,6 +42,7 @@ import {
   MAX_PAIRING_REPLIES,
   MAX_PENDING,
   MIGRATED_DEFAULT_THREAD,
+  maybeAutoAddChannel,
   migrateFlatSessions,
   PAIRING_EXPIRY_MS,
   PERMISSION_REPLY_RE,
@@ -1472,6 +1473,89 @@ describe('detectNewAllowFrom (ccsc-scv)', () => {
     const prev = new Set(['U1'])
     // U3 before U2 in current — output should follow current's order
     expect(detectNewAllowFrom(prev, ['U1', 'U3', 'U2'])).toEqual(['U3', 'U2'])
+  })
+})
+
+describe('maybeAutoAddChannel (auto-add on invite)', () => {
+  const BOT = 'U_BOT'
+
+  test('returns null when autoAddOnInvite is absent (default-safe)', () => {
+    const access = makeAccess({ allowFrom: ['U_OP'] })
+    expect(maybeAutoAddChannel({ user: BOT, channel: 'C_NEW' }, access, BOT)).toBeNull()
+  })
+
+  test('returns null when autoAddOnInvite is explicitly false', () => {
+    const access = makeAccess({ autoAddOnInvite: false, allowFrom: ['U_OP'] })
+    expect(maybeAutoAddChannel({ user: BOT, channel: 'C_NEW' }, access, BOT)).toBeNull()
+  })
+
+  test('returns null when the joining user is not the bot', () => {
+    const access = makeAccess({ autoAddOnInvite: true, allowFrom: ['U_OP'] })
+    // Some other user joined a channel — the bot was already there.
+    expect(maybeAutoAddChannel({ user: 'U_OP', channel: 'C_NEW' }, access, BOT)).toBeNull()
+  })
+
+  test('returns null when botUserId is empty (identity not resolved)', () => {
+    const access = makeAccess({ autoAddOnInvite: true, allowFrom: ['U_OP'] })
+    expect(maybeAutoAddChannel({ user: BOT, channel: 'C_NEW' }, access, '')).toBeNull()
+  })
+
+  test('returns null when event is missing user', () => {
+    const access = makeAccess({ autoAddOnInvite: true, allowFrom: ['U_OP'] })
+    expect(maybeAutoAddChannel({ channel: 'C_NEW' }, access, BOT)).toBeNull()
+  })
+
+  test('returns null when event is missing channel', () => {
+    const access = makeAccess({ autoAddOnInvite: true, allowFrom: ['U_OP'] })
+    expect(maybeAutoAddChannel({ user: BOT }, access, BOT)).toBeNull()
+  })
+
+  test('returns null when event is undefined', () => {
+    const access = makeAccess({ autoAddOnInvite: true, allowFrom: ['U_OP'] })
+    expect(maybeAutoAddChannel(undefined, access, BOT)).toBeNull()
+  })
+
+  test('returns null when channel is already in channels (no clobber)', () => {
+    const existing: ChannelPolicy = { requireMention: false, allowFrom: ['U_SOMEONE'] }
+    const access = makeAccess({
+      autoAddOnInvite: true,
+      allowFrom: ['U_OP'],
+      channels: { C_EXISTING: existing },
+    })
+    expect(maybeAutoAddChannel({ user: BOT, channel: 'C_EXISTING' }, access, BOT)).toBeNull()
+  })
+
+  test('returns decision with synthesised policy when defaultChannelPolicy is absent', () => {
+    const access = makeAccess({ autoAddOnInvite: true, allowFrom: ['U_OP', 'U_OP2'] })
+    const decision = maybeAutoAddChannel({ user: BOT, channel: 'C_NEW' }, access, BOT)
+    expect(decision).not.toBeNull()
+    expect(decision!.channel).toBe('C_NEW')
+    expect(decision!.policy.requireMention).toBe(true)
+    expect(decision!.policy.allowFrom).toEqual(['U_OP', 'U_OP2'])
+  })
+
+  test('returns decision with operator-defined defaultChannelPolicy when set', () => {
+    const operatorPolicy: ChannelPolicy = {
+      requireMention: false,
+      allowFrom: ['U_OP'],
+      allowBotIds: ['U_PEER'],
+    }
+    const access = makeAccess({
+      autoAddOnInvite: true,
+      allowFrom: ['U_OP'],
+      defaultChannelPolicy: operatorPolicy,
+    })
+    const decision = maybeAutoAddChannel({ user: BOT, channel: 'C_NEW' }, access, BOT)
+    expect(decision).not.toBeNull()
+    expect(decision!.policy).toEqual(operatorPolicy)
+  })
+
+  test('synthesised allowFrom is a copy, not a shared reference', () => {
+    const access = makeAccess({ autoAddOnInvite: true, allowFrom: ['U_OP'] })
+    const decision = maybeAutoAddChannel({ user: BOT, channel: 'C_NEW' }, access, BOT)
+    // Mutating the returned policy must not retroactively mutate access.allowFrom
+    decision!.policy.allowFrom.push('U_INJECTED')
+    expect(access.allowFrom).toEqual(['U_OP'])
   })
 })
 

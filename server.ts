@@ -47,6 +47,7 @@ import {
   deliveredThreadKey as libDeliveredThreadKey,
   gate as libGate,
   listSessions as libListSessions,
+  maybeAutoAddChannel,
   PERMISSION_REPLY_RE,
   type PendingPolicyApproval,
   parseSendableRoots,
@@ -2598,6 +2599,37 @@ socket.on('app_mention', async ({ event, ack }) => {
     await handleMessage(event)
   } catch (err) {
     console.error('[slack] Error handling mention:', err)
+  }
+})
+
+// member_joined_channel: when the bot itself joins a channel (typically
+// via `/invite @bot`), append the channel to access.json's `channels` map
+// if `access.autoAddOnInvite === true`. The decision is a pure predicate
+// in lib.ts (maybeAutoAddChannel); this handler performs the file write
+// + journal append. Default-safe: with the flag absent or false the
+// handler is a no-op and the legacy CLI workflow is preserved. See
+// ACCESS.md §autoAddOnInvite for the operator-facing description.
+socket.on('member_joined_channel', async ({ event, ack }) => {
+  await ack()
+  try {
+    const access = loadAccess()
+    const decision = maybeAutoAddChannel(
+      event as { user?: string; channel?: string } | undefined,
+      access,
+      botUserId,
+    )
+    if (decision === null) return
+    access.channels[decision.channel] = decision.policy
+    saveAccess(access)
+    console.error(`[slack] auto-added channel ${decision.channel} via member_joined_channel`)
+    journalWrite({
+      kind: 'access.channel.auto_add',
+      actor: 'system',
+      outcome: 'n/a',
+      input: { channel: decision.channel, policy: { ...decision.policy } },
+    })
+  } catch (err) {
+    console.error('[slack] member_joined_channel handler failed:', err)
   }
 })
 
